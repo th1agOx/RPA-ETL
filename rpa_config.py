@@ -28,8 +28,8 @@ class Settings(BaseSettings):
     API_MAX_UPLOAD_SIZE_MB: int = 10
     
     # Celery
-    CELERY_BROKER_URL: str = "redis://localhost:6379/0"
-    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/0"
+    CELERY_BROKER_URL: str = "redis://localhost:6380/0"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6380/0"
     
     # Datadog
     DATADOG_ENABLED: bool = False
@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     
     # Audit Store
     AUDIT_DB_URL: str = "sqlite:///audit.db"
+    AUDIT_EVENT_TTL_SECONDS: int = 604800  # 7 dias (mínimo recomendado)
+    
+    # Redis Event Bus (Hot Layer)
+    REDIS_EVENTBUS_URL: str = "redis://localhost:6379/1"  # DB 1 para event buffer
     
     # Security
     ALLOWED_CONTENT_TYPES: list[str] = ["application/pdf"]

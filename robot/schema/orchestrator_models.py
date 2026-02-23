@@ -1,3 +1,4 @@
+import uuid
 from typing import List, Optional, Dict, Literal, Any
 from datetime import datetime
 from pydantic import BaseModel, Field
@@ -11,15 +12,18 @@ class ValidationIssue(BaseModel):
 
 class OrchestratorEvent(BaseModel):
     """
-    Representa um evento imutável ocorrido durante o pipeline.
-    Usado para Event Sourcing e Observabilidade.
+    Evento atômico e imutável do pipeline.
+    Agora com rastreabilidade absoluta (Event Sourcing).
     """
+    event_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    event_index: int = Field(default=0, description="Sequencial incremental para ordenar um evento")
     timestamp: datetime = Field(default_factory=datetime.now)
-    stage: Literal["READ", "NORMALIZE", "PARSE", "VALIDATE"]
-    status: Literal["SUCCESS", "FAILURE"]
-    # Details deve ser flat e serializável
+    stage: Literal["READ", "NORMALIZE", "PARSE", "VALIDATE", "AUDIT"]
+    status: Literal["SUCCESS", "FAILURE", "WARNING", "PROCESSING"]
     details: Dict[str, Any] = Field(default_factory=dict)
-    error_policy: Literal["ABORT", "CONTINUE"] = "ABORT"
+    error_policy: Literal["ABORT", "CONTINUE", "RETRY"] = "ABORT"
+
+    model_config = {"frozen": True}  # Imutabilidade (Pydantic v2)
 
 class PipelineResult(BaseModel):
     """
