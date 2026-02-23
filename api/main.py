@@ -11,8 +11,9 @@ from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException, sta
 from fastapi.responses import JSONResponse
 
 from rpa_config import settings
-from api.schemas import ProcessResponse, HealthResponse, BusinessContext
+from api.schemas import ProcessResponse, HealthResponse, BusinessContext, AuditTrailResponse
 from api.dependencies import validate_pdf_file, parse_business_context
+from robot.audit_store import audit_store
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -48,7 +49,7 @@ async def process_pdf(
     context: Annotated[BusinessContext, Depends(parse_business_context)]
 ):
     """
-    Process a PDF document.
+    Process a PDF document through the complete RPA pipeline.
     
     **Request Format (multipart/form-data):**
     - `file`: PDF file (max 10MB)
@@ -64,34 +65,126 @@ async def process_pdf(
     **Flow:**
     1. Validate file format and size
     2. Parse and validate business context
-    3. Generate execution_id if not provided
-    4. Dispatch to orchestrator (mock for Milestone 1)
-    5. Return 202 Accepted immediately
+    3. Execute Orchestrator pipeline (READ → NORMALIZE → PARSE → VALIDATE)
+    4. Persist audit events to Redis
+    5. Return 202 Accepted with execution details
+    
+    **Observability:**
+    - All stages emit OpenTelemetry spans (Milestone 3 Phase 2)
+    - Events stored in audit trail (7-day TTL)
+    - Trust score calculated and returned
     """
     try:
-        # Validate file
         pdf_bytes = await validate_pdf_file(file)
+
+        from robot.orchestrator import Orchestrator
         
-        # TODO Milestone 3: Dispatch to Orchestrator
-        # TODO Milestone 4: Dispatch to Celery if pipeline == "enterprise"
-        # TODO Milestone 6: Dispatch to n8n if pipeline == "custom"
+        # Initialize Orchestrator
+        orchestrator = Orchestrator()
         
-        # Mock response for Milestone 1
+        # Execute pipeline
+        result = orchestrator.process(
+            input_data=pdf_bytes,
+            context={
+                "trace_id": context.trace_id,
+                "execution_id": context.execution_id,
+                "tenant_id": context.tenant_id
+            }
+        )
+        
+        # Persist audit events to Redis (hot layer)
+        audit_store.save_events(
+            execution_id=result.execution_id,
+            events=result.events
+        )
+        
+        # Determine response message based on result
+        response_message = f"Processing completed with status '{result.status}'"
+        
+        if result.status == "success":
+            response_message += f" | Trust Score: {result.trust_score:.2f}"
+        elif result.status == "partial":
+            response_message += f" | Trust Score: {result.trust_score:.2f} | {len(result.validation_issues)} issues detected"
+        elif result.status == "error":
+            response_message += " | Check audit trail for error details"
+
+        status_mapping = {
+            "success" : "completed",
+            "partial" : "completed",
+            "error" : "failed"
+        }
+
+        api_status = status_mapping.get(result.status, "failed")
+        
         return ProcessResponse(
-            execution_id=context.execution_id,
-            status="accepted",
-            message=f"PDF accepted for processing (size: {len(pdf_bytes)} bytes)",
-            trace_id=context.trace_id,
-            timestamp=datetime.now()
+            execution_id=result.execution_id,
+            status=api_status,
+            message=response_message,
+            trace_id=result.trace_id,
+            timestamp=result.end_time or datetime.now()
         )
         
     except HTTPException:
         raise
     except Exception as e:
+        # Log unexpected errors but still return structured response
+        import traceback
+        error_detail = traceback.format_exc() if settings.DEBUG else str(e)
+        
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Internal processing error: {str(e)}"
+            detail=f"Internal processing error: {error_detail}"
         )
+  
+
+@app.get("/v1/audit/{execution_id}", response_model=AuditTrailResponse, tags=["Audit"])
+async def get_audit_trail(execution_id: str):
+    """
+    Recupera a trilha de auditoria imutável de uma execução.
+    
+    **Fonte de Verdade para Event Sourcing:**
+    - Eventos ordenados por event_index (proteção contra timestamps idênticos)
+    - Redis como hot layer (TTL: 7 dias mínimo)
+    - Interface pluggable preparada para migração futura
+    
+    **Retorna:**
+    - Lista completa de eventos
+    - Status final derivado dos eventos
+    - Trust score calculado a partir dos detalhes de validação
+    """
+    events = audit_store.get_events(execution_id)
+    
+    if not events:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Execution ID '{execution_id}' not found or expired. Check Redis TTL configuration."
+        )
+    
+    # Deriva status final dos eventos
+    final_status = "success"
+    if any(e.status == "FAILURE" for e in events):
+        final_status = "error"
+    elif any(e.status == "WARNING" for e in events):
+        final_status = "partial"
+    
+    # Extrai trust_score do evento VALIDATE (se existir)
+    trust_score = 1.0
+    validate_events = [e for e in events if e.stage == "VALIDATE" and e.status == "SUCCESS"]
+    if validate_events:
+        trust_score = validate_events[-1].details.get("trust_score", 1.0)
+
+    formatted_event = [evt.model_dump() for evt in events]
+    
+    return AuditTrailResponse(
+        execution_id=execution_id,
+        tenant_id="derived-from-context",  # TODO: Extrair de metadata quando disponível
+        trace_id="derived-from-context",   # TODO: Extrair de metadata quando disponível
+        start_time=events[0].timestamp,
+        end_time=events[-1].timestamp,
+        final_status=final_status,
+        trust_score=trust_score,
+        events=formatted_event
+    )
 
 
 @app.exception_handler(Exception)

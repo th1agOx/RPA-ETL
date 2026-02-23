@@ -51,10 +51,10 @@ class AuditEventResponse(BaseModel):
     event_id: str
     event_index: int
     timestamp: datetime
-    stage: Literal["READ", "NORMALIZE", "PARSE", "VALIDATE"]
-    status: Literal["SUCCESS", "FAILURE"]
+    stage: Literal["READ", "NORMALIZE", "PARSE", "VALIDATE", "AUDIT"]
+    status: Literal["SUCCESS", "FAILURE", "WARNING", "PROCESSING"]
     details: Dict[str, Any]
-    error_policy: Literal["ABORT", "CONTINUE"]
+    error_policy: Literal["ABORT", "CONTINUE", "RETRY"]
 
 
 class AuditTrailResponse(BaseModel):
@@ -67,7 +67,7 @@ class AuditTrailResponse(BaseModel):
     trace_id: str
     start_time: datetime
     end_time: Optional[datetime]
-    final_status: Literal["success", "partial", "error"]
+    final_status: Literal["success", "partial", "error", "warning", ]
     trust_score: float = Field(ge=0.0, le=1.0)
     events: List[AuditEventResponse]
     validation_issues: List[Dict[str, Any]] = Field(default_factory=list)

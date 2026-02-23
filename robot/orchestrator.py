@@ -10,6 +10,7 @@ from .core.text_normalizer import normalize_text
 from .core.parser import extract_from_text
 from .core.validators import nfe_key_validator, cnpj_validator, validator_valor_fiscal_brasileiro
 from .schema.orchestrator_models import PipelineResult, OrchestratorEvent
+from .event_factory import create_event
 
 class Orchestrator:
     """
@@ -170,18 +171,21 @@ class Orchestrator:
                     "page_count": pdf_result.page_count,
                     "encoding_detected": pdf_result.encoding
                 }
-                result.events.append(OrchestratorEvent(
-                    stage="READ", status="SUCCESS", timestamp=datetime.now(),
+                result.events.append(create_event(
+                    event_index=len(result.events),
+                    stage="READ", 
+                    status="SUCCESS",
                     details={
                         "duration_sec": round(duration_read, 4), 
                         "page_count": pdf_result.page_count, 
                         "extraction_method": pdf_result.extration_method, 
                         "input_source": input_source
-                    },
+                    }, # Added missing comma here
                     error_policy="CONTINUE"
                 ))
             except Exception as e:
-                result.events.append(OrchestratorEvent(
+                result.events.append(create_event(
+                    event_index=len(result.events),
                     stage="READ",
                     status="FAILURE",
                     details={"error": str(e)},
@@ -199,8 +203,10 @@ class Orchestrator:
                 duration_norm = time.time() - start_norm
                 normalized_text_hash = self._calculate_hash(normalized_text)
                 
-                result.events.append(OrchestratorEvent(
-                    stage="NORMALIZE", status="SUCCESS", timestamp=datetime.now(),
+                result.events.append(create_event(
+                    event_index=len(result.events),
+                    stage="NORMALIZE", 
+                    status="SUCCESS",
                     details={
                         "duration_sec": round(duration_norm, 4), 
                         "raw_text_hash_sha256": raw_text_hash, 
@@ -213,7 +219,8 @@ class Orchestrator:
                     error_policy="CONTINUE"
                 ))
             except Exception as e:
-                result.events.append(OrchestratorEvent(
+                result.events.append(create_event(
+                    event_index=len(result.events),
                     stage="NORMALIZE",
                     status="FAILURE",
                     details={"error": str(e)},
@@ -227,8 +234,9 @@ class Orchestrator:
                 extraction_result = extract_from_text(normalized_text, source_filename=str(input_source))
                 duration_parse = time.time() - start_parse
                 
-                result.events.append(OrchestratorEvent(
-                    stage="PARSE", status="SUCCESS", timestamp=datetime.now(),
+                result.events.append(create_event(
+                    event_index=len(result.events),
+                    stage="PARSE", status="SUCCESS",
                     details={
                         "duration_sec": round(duration_parse, 4), 
                         "items_count": len(extraction_result.items), 
@@ -239,7 +247,8 @@ class Orchestrator:
                     error_policy="CONTINUE"
                 ))
             except Exception as e:
-                result.events.append(OrchestratorEvent(
+                result.events.append(create_event(
+                    event_index=len(result.events),
                     stage="PARSE",
                     status="FAILURE",
                     details={"error": str(e)},
@@ -262,10 +271,10 @@ class Orchestrator:
                 elif issues or score < 1.0: # Se tem warning ou score baixo
                     final_status = "partial"
                 
-                result.events.append(OrchestratorEvent(
+                result.events.append(create_event(
+                    event_index=len(result.events),
                     stage="VALIDATE",
                     status="SUCCESS", 
-                    timestamp=datetime.now(),
                     details={
                         "duration_sec": round(duration_validate, 4),
                         "trust_score": score,
@@ -281,7 +290,8 @@ class Orchestrator:
                 result.status = final_status
 
             except Exception as e:
-                result.events.append(OrchestratorEvent(
+                result.events.append(create_event(
+                    event_index=len(result.events),
                     stage="VALIDATE", 
                     status="FAILURE", 
                     details={"error": str(e)}, 
